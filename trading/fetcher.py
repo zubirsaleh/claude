@@ -3,31 +3,47 @@ from __future__ import annotations
 
 import logging
 import pandas as pd
-from tvdatafeed import TvDatafeed, Interval
 
 logger = logging.getLogger(__name__)
 
-INTERVALS: dict[str, Interval] = {
-    "1m":  Interval.in_1_minute,
-    "3m":  Interval.in_3_minute,
-    "5m":  Interval.in_5_minute,
-    "15m": Interval.in_15_minute,
-    "30m": Interval.in_30_minute,
-    "1h":  Interval.in_1_hour,
-    "2h":  Interval.in_2_hour,
-    "4h":  Interval.in_4_hour,
-    "1d":  Interval.in_daily,
-    "1w":  Interval.in_weekly,
-    "1M":  Interval.in_monthly,
-}
+INTERVAL_KEYS = ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M")
 
-_client: TvDatafeed | None = None
+# TradingView's WebSocket serves at most this many bars per request.
+MAX_BARS = 5000
+
+_client = None
 
 
-def _get_client(username: str = "", password: str = "") -> TvDatafeed:
+def _tv_module():
+    # The maintained fork installs as `tvDatafeed`; older builds use `tvdatafeed`.
+    try:
+        import tvDatafeed as mod  # type: ignore
+    except ImportError:
+        import tvdatafeed as mod  # type: ignore
+    return mod
+
+
+def _interval(key: str):
+    iv = _tv_module().Interval
+    return {
+        "1m":  iv.in_1_minute,
+        "3m":  iv.in_3_minute,
+        "5m":  iv.in_5_minute,
+        "15m": iv.in_15_minute,
+        "30m": iv.in_30_minute,
+        "1h":  iv.in_1_hour,
+        "2h":  iv.in_2_hour,
+        "4h":  iv.in_4_hour,
+        "1d":  iv.in_daily,
+        "1w":  iv.in_weekly,
+        "1M":  iv.in_monthly,
+    }.get(key if key == "1M" else key.lower(), iv.in_1_hour)
+
+
+def _get_client(username: str = "", password: str = ""):
     global _client
     if _client is None:
-        _client = TvDatafeed(username or None, password or None)
+        _client = _tv_module().TvDatafeed(username or None, password or None)
     return _client
 
 
@@ -41,8 +57,12 @@ def get_ohlcv(
 ) -> pd.DataFrame:
     """Return a DataFrame with columns: datetime, open, high, low, close, volume."""
     tv = _get_client(username, password)
-    iv = INTERVALS.get(interval.lower(), Interval.in_1_hour)
-    df = tv.get_hist(symbol=symbol.upper(), exchange=exchange.upper(), interval=iv, n_bars=bars)
+    df = tv.get_hist(
+        symbol=symbol.upper(),
+        exchange=exchange.upper(),
+        interval=_interval(interval),
+        n_bars=min(int(bars), MAX_BARS),
+    )
     if df is None or df.empty:
         raise ValueError(f"No data for {symbol} on {exchange} ({interval})")
     return df.reset_index()

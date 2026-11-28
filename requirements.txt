@@ -1,6 +1,7 @@
 anthropic>=0.40.0
 python-telegram-bot>=20.7
-tvdatafeed>=2.0.0
+# tvdatafeed is not on PyPI; install the maintained fork from GitHub
+tvdatafeed @ git+https://github.com/rongardF/tvdatafeed.git
 tradingview-ta>=3.3.0
 pandas-ta>=0.3.14b0
 mcp[cli]>=1.0.0
@@ -9,3 +10,5 @@ pandas>=2.0.0
 numpy>=1.24.0
 aiohttp>=3.9.0
 yfinance>=0.2.40
+matplotlib>=3.8
+pytest>=8.0

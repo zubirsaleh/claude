@@ -26,11 +26,17 @@ claude/
 │   └── telegram_bot.py        # Telegram handlers
 ├── mcp_server/
 │   └── server.py              # FastMCP server (TradingView tools)
-└── trading/
-    ├── fetcher.py             # tvdatafeed OHLCV downloader
-    ├── indicators.py          # pandas-ta RSI/MACD/BB/EMA/ATR/Stoch
-    ├── patterns.py            # Candlestick pattern detection
-    └── analysis.py            # Combined full_analysis() + TV rating
+├── trading/
+│   ├── fetcher.py             # tvdatafeed OHLCV downloader
+│   ├── indicators.py          # pandas-ta RSI/MACD/BB/EMA/ATR/Stoch
+│   ├── patterns.py            # Candlestick pattern detection
+│   ├── analysis.py            # Combined full_analysis() + TV rating
+│   ├── data.py                # History cache (data/cache) + quality checks + TV CSV import
+│   ├── strategies.py          # 4 strategy families + causal pandas indicators + param grids
+│   ├── backtest.py            # Bar backtester: next-open fills, costs, ATR sizing/stops
+│   ├── validation.py          # Optimise, walk-forward, Monte Carlo, deflated Sharpe, gate
+│   └── research.py            # End-to-end pipeline, Telegram/JSON report, chart, CLI
+└── tests/                     # pytest suite (no network needed)
 ```
 
 ## Development Setup
@@ -57,6 +63,11 @@ python main.py                # starts the Telegram bot
 | Install deps | `pip install -r requirements.txt` |
 | Start Telegram bot | `python main.py` |
 | Start MCP server only | `python mcp_server/server.py` |
+| Run tests | `python -m pytest -q` |
+| Backtest from the CLI | `python -m trading.research EURUSD OANDA 1h breakout --png eq.png` |
+| Backtest a TradingView CSV export | `python -m trading.research --csv export.csv 1h all` |
+
+Telegram: `/backtest SYMBOL [EXCHANGE] [INTERVAL] [STRATEGY|all] [BARS]`, `/strategies`.
 
 ## Git Workflow
 
@@ -79,11 +90,10 @@ Fill this section in once the stack is decided. Typical things to document:
 
 ## Testing
 
-Describe the test strategy:
-
-- Unit tests: `<framework>` — run with `<command>`
-- Integration tests: `<framework>` — run with `<command>`
-- E2E tests: `<framework>` — run with `<command>`
+- Unit tests: pytest, in `tests/test_*.py` — run with `python -m pytest -q`
+- Tests use synthetic OHLCV (`tests/conftest.py`) and never touch the network.
+- Backtester changes need a hand-computed known-answer test in `tests/test_backtest.py`.
+- New strategies are covered automatically by the no-lookahead test in `tests/test_strategies.py`.
 
 All new features should include tests. PRs must not reduce overall coverage.
 
@@ -99,6 +109,7 @@ List required environment variables and where to get them:
 | `TRADINGVIEW_USERNAME` | TradingView login email | No |
 | `TRADINGVIEW_PASSWORD` | TradingView password | No |
 | `MAX_HISTORY` | Conversation turns kept in memory (default 20) | No |
+| `DATA_CACHE_DIR` | Where downloaded history is cached (default `data/cache`) | No |
 
 Never commit real secrets. Copy `.env.example` → `.env` and fill it in locally.
 
@@ -123,3 +134,6 @@ Guidelines specifically for Claude Code and other AI assistants:
 
 > **2026-06-05 — tvdatafeed for OHLCV + tradingview-ta for TA ratings**
 > `tvdatafeed` provides raw OHLCV history over TradingView's WebSocket. `tradingview-ta` scrapes TradingView's screener for the aggregated BUY/SELL/NEUTRAL rating. Both are unofficial but widely used. `pandas-ta` handles all local indicator maths so the bot works even when TV screener is unavailable.
+
+> **2026-11-28 — In-house backtester with a validation gate**
+> `trading/backtest.py` is a small event loop rather than vectorbt/backtrader so every fill rule is explicit and hand-testable: signal at close, fill at next open, slippage + commission per side, ATR stops with gap fills. Results only count once they pass `trading/validation.py` (holdout, walk-forward, Monte Carlo, deflated Sharpe). Live deployment is always reported as BLOCKED; paper trading comes first. Because tvdatafeed returns at most 5000 recent bars, downloads are merged into a local CSV cache that grows over time.

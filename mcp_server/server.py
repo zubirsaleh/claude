@@ -155,5 +155,32 @@ def full_market_analysis(
         return json.dumps({"error": str(exc)})
 
 
+@mcp.tool()
+def run_backtest(
+    symbol: str,
+    exchange: str = "",
+    interval: str = "1h",
+    strategy: str = "all",
+    bars: int = 5000,
+) -> str:
+    """
+    Backtest and validate strategies on TradingView history: in-sample optimisation,
+    30% holdout, 4-fold walk-forward, Monte Carlo and deflated-Sharpe gate.
+
+    Args:
+        symbol:   Ticker, e.g. EURUSD, BTCUSDT, AAPL
+        exchange: Exchange, e.g. OANDA, BINANCE, NASDAQ (inferred if empty)
+        interval: Candle interval: 15m 1h 4h 1d etc.
+        strategy: all | trend | breakout | meanrev | momentum
+        bars:     History length (max 5000 per TradingView request; cache grows over time)
+    """
+    from trading.research import Request, default_exchange, json_report, research
+    try:
+        req = Request(symbol.upper(), (exchange or default_exchange(symbol)).upper(), interval, strategy, bars)
+        return json_report(research(req))
+    except Exception as exc:
+        return json.dumps({"error": str(exc)})
+
+
 if __name__ == "__main__":
     mcp.run()
