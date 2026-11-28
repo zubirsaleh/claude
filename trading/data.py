@@ -16,6 +16,8 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
+OVERLAP_BARS = 20
+
 OHLCV_COLUMNS = ["datetime", "open", "high", "low", "close", "volume"]
 
 CACHE_DIR = Path(os.getenv("DATA_CACHE_DIR", Path(__file__).resolve().parent.parent / "data" / "cache"))
@@ -179,10 +181,12 @@ def load_history(
     fresh = None
     if refresh:
         if cached is None or cached.empty:
-            need = bars
+            need = bars or 5000
         else:
+            # Always re-fetch an overlap: it replaces the cached (then still forming) last
+            # candle, and tvdatafeed timestamps may not be UTC so "up to date" can't be trusted.
             missing = int((now - cached["datetime"].max()) / step)
-            need = min(max(missing + 10, 0), 5000) if missing >= 1 else 0
+            need = min(max(missing, 0) + OVERLAP_BARS, 5000)
         if need:
             try:
                 fresh = download(symbol, exchange, interval, need)

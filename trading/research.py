@@ -165,6 +165,7 @@ class ResearchResult:
     request: Request
     data_quality: dict
     reports: list[StrategyReport]
+    df: pd.DataFrame = field(default=None, repr=False)
 
     def ranked(self) -> list[StrategyReport]:
         order = {"CANDIDATE": 0, "REVIEW": 1, "REJECTED": 2}
@@ -185,7 +186,7 @@ def research(req: Request, df: pd.DataFrame | None = None, cost: CostModel | Non
     cost = cost or default_costs(req.exchange)
     specs = list(STRATEGIES.values()) if req.strategy == "all" else [get_strategy(req.strategy)]
     reports = [evaluate_strategy(df, spec, cost, risk) for spec in specs]
-    return ResearchResult(request=req, data_quality=quality, reports=reports)
+    return ResearchResult(request=req, data_quality=quality, reports=reports, df=df)
 
 
 # ── Formatting ────────────────────────────────────────────────────────────────

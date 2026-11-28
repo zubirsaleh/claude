@@ -141,6 +141,16 @@ TOOLS.append({
 })
 
 
+TOOLS.append({
+    "name": "get_paper_trading_status",
+    "description": (
+        "Status of the user's paper-trading deployments: return, drawdown, trades, open "
+        "positions, and how live paper results compare with the backtest's expectations."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+})
+
+
 # ── Tool execution ────────────────────────────────────────────────────────────
 
 def _execute_tool(name: str, inputs: dict) -> str:
@@ -222,6 +232,14 @@ def _execute_tool(name: str, inputs: dict) -> str:
                 strategy=inputs.get("strategy", "all"),
             )
             return json_report(research(req))
+
+        if name == "get_paper_trading_status":
+            from trading import paper
+            store = paper.PaperStore()
+            deps = [{k: d[k] for k in ("id", "symbol", "exchange", "interval", "strategy", "params", "status",
+                                       "start_time", "last_bar", "metrics", "open_position", "note")}
+                    | {"readiness": paper.readiness(d)} for d in store.deployments()]
+            return json.dumps({"deployments": deps}, default=str)
 
         return json.dumps({"error": f"Unknown tool: {name}"})
 

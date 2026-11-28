@@ -52,11 +52,23 @@ def test_load_history_caches_and_tops_up(tmp_path, monkeypatch):
 
     now[0] = full["datetime"].iloc[449]
     second = data.load_history("BTCUSDT", "BINANCE", "1h", bars=0, downloader=fake, now=now[0])
-    assert calls[1] == 50 + 10          # only the missing bars plus overlap
+    assert calls[1] == 50 + data.OVERLAP_BARS   # only the missing bars plus overlap
     assert len(second) == 450 and second["datetime"].is_unique
 
     data.load_history("BTCUSDT", "BINANCE", "1h", bars=0, downloader=fake, now=now[0])
-    assert len(calls) == 2              # up to date: no request
+    assert calls[2] == data.OVERLAP_BARS        # up to date: small overlap only
+
+
+def test_refetch_replaces_forming_candle(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "CACHE_DIR", tmp_path)
+    df = make_ohlcv(n=50)
+    forming = df.copy()
+    forming.loc[49, "close"] = forming.loc[49, "open"]  # snapshot taken mid-candle
+    forming.loc[49, "high"] = forming.loc[49, ["open", "high"]].max()
+    data.load_history("X", "BINANCE", "1h", bars=0, downloader=lambda *a: forming, now=df["datetime"].iloc[49])
+    out = data.load_history("X", "BINANCE", "1h", bars=0, downloader=lambda *a: df.tail(20),
+                            now=df["datetime"].iloc[49])
+    assert out["close"].iloc[-1] == df["close"].iloc[-1]
 
 
 def test_load_history_falls_back_to_cache_when_offline(tmp_path, monkeypatch):

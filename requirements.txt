@@ -12,3 +12,4 @@ aiohttp>=3.9.0
 yfinance>=0.2.40
 matplotlib>=3.8
 pytest>=8.0
+streamlit>=1.40

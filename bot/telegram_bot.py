@@ -1,8 +1,10 @@
 """Telegram bot that routes user messages through Claude with TradingView tools."""
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
+import os
 import re
 
 from telegram import Update
@@ -60,6 +62,7 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/clear — reset conversation history\n"
         "/backtest — backtest + validate strategies, e.g. `/backtest EURUSD 1h breakout`\n"
         "/strategies — list strategy families\n"
+        "/paper — paper trading: `add`, `list`, `show ID`, `stop ID`, `tick`\n"
         "/help — this message\n\n"
         "*What you can ask*\n"
         "• Full market analysis: _BTC 4h full read_\n"
@@ -118,6 +121,113 @@ async def cmd_backtest(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await update.message.reply_photo(photo=png, caption="Equity: in-sample vs holdout, and walk-forward OOS")
 
 
+PAPER_USAGE = (
+    "<b>Paper trading</b>\n"
+    "<code>/paper add EURUSD 1h breakout</code> — research, then paper-trade if it passes the gate\n"
+    "<code>/paper add BTCUSDT 4h all</code> — deploy the best strategy that passes\n"
+    "<code>/paper list</code> · <code>/paper show ID</code> · <code>/paper stop ID</code> · "
+    "<code>/paper tick</code> (check now)\n"
+    "Add <code>force</code> to paper-trade a strategy that did not pass (testing only)."
+)
+
+
+async def cmd_paper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_allowed(update.effective_user.id):
+        await update.message.reply_text("Access denied.")
+        return
+    from trading import paper
+
+    args = list(context.args or [])
+    sub = args.pop(0).lower() if args else "list"
+    store = paper.PaperStore()
+    reply = lambda text: update.message.reply_text(text, parse_mode="HTML")
+
+    if sub in ("list", "status"):
+        await reply(paper.format_status(store.deployments()))
+    elif sub in ("show", "stop"):
+        dep = store.deployment(int(args[0])) if args and args[0].isdigit() else None
+        if dep is None:
+            await reply(f"Usage: <code>/paper {sub} ID</code> (see <code>/paper list</code>)")
+        elif sub == "show":
+            await reply(paper.format_detail(store, dep))
+        else:
+            store.set_status(dep["id"], paper.STOPPED, "Stopped by user")
+            await reply(f"Paper deployment #{dep['id']} stopped.")
+    elif sub == "tick":
+        events = await _run_in_thread(paper.tick, store)
+        for e in paper.digest(events):
+            await update.message.reply_text(_event_text(e))
+        await reply(paper.format_status(store.deployments()))
+    elif sub == "add":
+        await _paper_add(update, args, store)
+    else:
+        await reply(PAPER_USAGE)
+
+
+async def _paper_add(update: Update, args: list[str], store) -> None:
+    from trading import paper
+    from trading.research import default_costs, parse_request, research
+
+    force = any(a.lower() == "force" for a in args)
+    try:
+        req = parse_request(" ".join(a for a in args if a.lower() != "force"))
+    except ValueError as exc:
+        await update.message.reply_text(f"{exc}\n\nUsage: /paper add SYMBOL [EXCHANGE] [INTERVAL] STRATEGY|all")
+        return
+    await update.message.reply_text(
+        f"Validating {req.strategy} on {req.exchange}:{req.symbol} {req.interval} before paper trading…")
+    try:
+        result = await _run_in_thread(research, req)
+    except Exception as exc:
+        logger.exception("Research failed for %s", req)
+        await update.message.reply_text(f"Research failed: {exc}")
+        return
+
+    ranked = result.ranked()
+    report = next((r for r in ranked if r.verdict == "CANDIDATE"), ranked[0] if force else None)
+    if report is None:
+        summary = ", ".join(f"{r.strategy}: {r.verdict}" for r in ranked)
+        await update.message.reply_text(
+            f"Not deployed — nothing passed the validation gate ({summary}). "
+            f"Run /backtest {req.symbol} {req.interval} for details.")
+        return
+    dep_id = paper.deploy(store, report, req.symbol, req.exchange, req.interval, result.df,
+                          default_costs(req.exchange), chat_id=update.effective_chat.id, force=force)
+    await update.message.reply_text(
+        f"📝 Paper deployment #{dep_id}: {req.exchange}:{req.symbol} {req.interval} {report.strategy} "
+        f"{report.params} ({report.verdict}{', forced' if force else ''}).\n"
+        f"I'll message you on every fill. Check it with /paper show {dep_id}.")
+
+
+EVENT_ICON = {"ENTRY": "🟢", "EXIT": "🏁", "HALTED": "🛑", "DEPLOYED": "📝", "DIGEST": "📊"}
+
+
+def _event_text(e) -> str:
+    return f"{EVENT_ICON.get(e.kind, '•')} [paper] {e.message}"
+
+
+PAPER_POLL_SECONDS = int(os.getenv("PAPER_POLL_SECONDS", "300"))
+
+
+async def _paper_loop(app: Application) -> None:
+    from trading import paper
+    store = paper.PaperStore()
+    while True:
+        await asyncio.sleep(PAPER_POLL_SECONDS)
+        try:
+            events = await _run_in_thread(paper.tick, store)
+            for e in paper.digest(events):
+                if e.chat_id:
+                    await app.bot.send_message(chat_id=e.chat_id, text=_event_text(e))
+        except Exception:
+            logger.exception("Paper trading poll failed")
+
+
+async def _post_init(app: Application) -> None:
+    if PAPER_POLL_SECONDS > 0:
+        app.create_task(_paper_loop(app))
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not _is_allowed(user.id):
@@ -164,11 +274,12 @@ def _split(text: str, limit: int) -> list[str]:
 def build_app() -> Application:
     if not ALLOWED_USER_IDS:
         logger.warning("TELEGRAM_ALLOWED_USERS is empty: every user will be denied")
-    app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    app = Application.builder().token(TELEGRAM_BOT_TOKEN).post_init(_post_init).build()
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("clear", cmd_clear))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("backtest", cmd_backtest))
     app.add_handler(CommandHandler("strategies", cmd_strategies))
+    app.add_handler(CommandHandler("paper", cmd_paper))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
     return app

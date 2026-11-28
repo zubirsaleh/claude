@@ -98,6 +98,16 @@ def test_open_position_closed_at_end():
     assert res.equity.iloc[-1] == pytest.approx(10_050)
 
 
+def test_open_position_reported_when_not_closed_at_end():
+    df = bars([FLAT] * 4 + [(100, 101, 99, 100), (102, 103, 101, 102)])
+    res = run_backtest(df, sig(6, {3: 1, 4: 1, 5: 1}), NO_COST, RISK, close_at_end=False)
+    assert res.trades == []
+    pos = res.open_position
+    assert pos["side"] == 1 and pos["entry_price"] == 100 and pos["stop"] == 96
+    assert pos["unrealized_pnl"] == pytest.approx(50)
+    assert res.equity.iloc[-1] == pytest.approx(10_050)
+
+
 def test_signal_on_last_bar_is_never_filled():
     df = bars([FLAT] * 6)
     res = run_backtest(df, sig(6, {5: 1}), NO_COST, RISK)

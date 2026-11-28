@@ -19,7 +19,13 @@ def _tv_module():
     try:
         import tvDatafeed as mod  # type: ignore
     except ImportError:
-        import tvdatafeed as mod  # type: ignore
+        try:
+            import tvdatafeed as mod  # type: ignore
+        except ImportError:
+            raise ImportError(
+                "tvdatafeed is not installed: run `pip install -r requirements.txt`, "
+                "or use a TradingView 'Export chart data' CSV instead"
+            ) from None
     return mod
 
 

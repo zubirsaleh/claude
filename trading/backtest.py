@@ -57,6 +57,7 @@ class BacktestResult:
     trades: list[Trade]
     metrics: dict
     exposure: pd.Series = field(repr=False, default=None)
+    open_position: dict | None = None
 
     def trades_frame(self) -> pd.DataFrame:
         return pd.DataFrame([asdict(t) for t in self.trades])
@@ -112,12 +113,14 @@ def run_backtest(
     start: int = 0,
     end: int | None = None,
     periods_per_year: float | None = None,
+    close_at_end: bool = True,
 ) -> BacktestResult:
     """
     Backtest `signals` (desired position at each bar close) over bars [start, end).
 
-    Bars before `start` are only used as indicator warm-up. Any open position
-    is closed at the close of the last bar so results are fully realised.
+    Bars before `start` are only used as indicator warm-up. By default any open
+    position is closed at the last bar's close so results are fully realised;
+    paper trading passes close_at_end=False and reads `open_position` instead.
     """
     cost = cost or CostModel()
     risk = risk or RiskModel()
@@ -199,9 +202,16 @@ def run_backtest(
         equity[i - start] = cash + qty * c[i]
         in_mkt[i - start] = side != 0
 
-    if side != 0:
+    open_position = None
+    if side != 0 and close_at_end:
         close_position(end - 1, c[end - 1], "end")
         equity[-1] = cash
+    elif side != 0:
+        open_position = {
+            "side": side, "entry_time": times[entry_i], "entry_price": entry_px, "qty": abs(qty),
+            "stop": stop, "mark_price": c[end - 1],
+            "unrealized_pnl": cash + qty * c[end - 1] - entry_equity,
+        }
 
     idx = df["datetime"].iloc[start:end] if "datetime" in df else df.index[start:end]
     eq = pd.Series(equity, index=pd.Index(idx, name="datetime"), name="equity")
@@ -211,4 +221,4 @@ def run_backtest(
         ppy = bars_per_year(df["datetime"]) if "datetime" in df else 252.0
     metrics = compute_metrics(eq, trades, ppy, exposure=in_mkt.mean())
     return BacktestResult(equity=eq, trades=trades, metrics=metrics,
-                          exposure=pd.Series(in_mkt, index=eq.index))
+                          exposure=pd.Series(in_mkt, index=eq.index), open_position=open_position)
