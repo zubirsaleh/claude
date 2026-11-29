@@ -35,8 +35,14 @@ claude/
 │   ├── executor.py            # OANDA order path (unused while executing manually)
 │   ├── manual_desk.py         # Telegram-alert desk + shadow ledger (TV Paper Trading)
 │   ├── data.py                # UTC bar store + data-quality report
+│   ├── features.py            # Causal 1M features (ATR, ER, EMAs, VWAP, sessions)
+│   ├── regime.py              # TREND/RANGE/CHOP/NEWS_SHOCK classifier + scoring
+│   ├── strategies.py          # Five candidate signal generators (unvalidated)
+│   ├── backtest.py            # Pessimistic bar backtester, walk-forward, DSR
 │   └── journal.py             # Append-only decision log
 ├── scripts/collect_xauusd.py  # Accumulate TradingView XAUUSD 1M history
+├── scripts/regime_report.py   # Regime persistence + signal counts
+├── scripts/backtest.py        # Strategy verdict table
 ├── tests/                     # pytest suite
 ├── docs/xauusd_scalper_spec.md
 └── trading/
@@ -70,6 +76,8 @@ python main.py                # starts the Telegram bot
 | Install deps | `pip install -r requirements.txt` |
 | Start Telegram bot | `python main.py` |
 | Start MCP server only | `python mcp_server/server.py` |
+| Collect XAUUSD bars | `python scripts/collect_xauusd.py` |
+| Backtest all strategies | `python scripts/backtest.py` |
 
 ## Git Workflow
 

@@ -177,3 +177,32 @@ bot sees raw bars, so spikes that triggered live stops/signals may be absent in 
 an optimistic bias. Every revision is now logged to `data/xauusd_m1/revisions.csv`; the size of
 the bias must be measured before trusting any backtest, and tick volume should not be a primary
 signal input.
+
+## Backtester (`scalper/backtest.py`, `scripts/backtest.py`)
+
+Pessimistic by construction: bars treated as bid (buys pay spread at entry, shorts are stopped
+on ask); entry at the next bar's open + slippage; stop wins when a bar touches both; gaps fill
+at the open; flat before rollover/weekend/data gaps; every trade passes the live `RiskEngine`
+(USD 400 cap, 3-loss daily stop, 4-loss streak pause, 20 trades/day, 15% DD kill switch).
+Not modelled: news-calendar blackouts (no calendar yet), partial fills, spread widening.
+
+Per strategy: in-sample metrics, cost stress at 1.5×/2× on the same trade set, percentile vs
+100 random-entry runs (same stops, R:R, regime gate, sessions), walk-forward (parameters chosen
+on each train window from a 3–9 variant grid, traded on the next unseen window), deflated
+Sharpe counting all 39 variants. Verdict needs all of: ≥ 300 OOS trades, positive at 1.5× costs,
+≥ 95th pct vs random, DSR ≥ 0.95.
+
+### First run, 2026-11-29 (10,014 bars, 9 trading days, gap 18–24 Nov) — not evidence
+
+| Strategy | Trades | Exp $/trade | Exp R | Win | PF | Max DD | @1.5× | vs random |
+|---|---|---|---|---|---|---|---|---|
+| asian_range_breakout | 2 | −210 | −1.02 | 0% | 0.00 | 1.1% | −221 | 31st pct |
+| open_momentum | 0 | – | – | – | – | – | – | – |
+| vwap_reversion | 87 | −47 | −0.37 | 20% | 0.58 | 12.5% | −57 | 28th pct |
+| liquidity_sweep | 40 | −18 | −0.14 | 40% | 0.77 | 3.8% | −29 | 46th pct |
+| ema_pullback | 7 | +59 | +0.34 | 57% | 2.15 | 0.9% | +49 | 96th pct |
+
+All verdicts: INSUFFICIENT DATA (walk-forward needs 25 trading days at 20/5 windows).
+vwap_reversion is the only one with enough trades to say anything: it loses in-sample at
+default parameters, 69 of 87 trades hit the stop, and the 4-loss streak pause blocked 68
+further signals — a strong early sign it should be dropped. ema_pullback's 7 trades are noise.
