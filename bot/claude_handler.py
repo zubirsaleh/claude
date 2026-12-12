@@ -111,6 +111,57 @@ TOOLS: list[dict] = [
 ]
 
 
+TOOLS.append({
+    "name": "run_backtest",
+    "description": (
+        "Backtest and validate systematic strategies on TradingView history (up to 5000 bars). "
+        "Optimises parameters in-sample, tests on a 30% holdout, runs a 4-fold walk-forward, "
+        "Monte Carlo on the out-of-sample trades and a deflated-Sharpe multiple-testing check. "
+        "Returns metrics and a validation gate per strategy. Strategies: trend (EMA+ADX), "
+        "breakout (Donchian), meanrev (Bollinger+RSI), momentum (ROC), or all. Slow: ~5-30s."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "symbol":   {"type": "string", "description": "Ticker, e.g. EURUSD, BTCUSDT, AAPL"},
+            "exchange": {"type": "string", "description": "Exchange, e.g. OANDA, BINANCE, NASDAQ"},
+            "interval": {
+                "type": "string",
+                "enum": ["1m","3m","5m","15m","30m","1h","2h","4h","1d","1w","1M"],
+                "description": "Candle interval. Default 1h",
+            },
+            "strategy": {
+                "type": "string",
+                "enum": ["all", "trend", "breakout", "meanrev", "momentum"],
+                "description": "Strategy family. Default all",
+            },
+        },
+        "required": ["symbol"],
+    },
+})
+
+
+TOOLS.append({
+    "name": "get_paper_trading_status",
+    "description": (
+        "Status of the user's paper-trading deployments: return, drawdown, trades, open "
+        "positions, and how live paper results compare with the backtest's expectations."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+})
+
+# Read-only on purpose: orders reach the broker only via the webhook, mirrored paper deployments
+# or explicit /broker commands, never from a model's free-text decision.
+TOOLS.append({
+    "name": "get_broker_status",
+    "description": (
+        "Read-only status of the broker paper/practice account: equity, open positions and which "
+        "strategy owns each, risk limits, halt state and the most recent orders. Cannot place orders."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+})
+
+
 # ── Tool execution ────────────────────────────────────────────────────────────
 
 def _execute_tool(name: str, inputs: dict) -> str:
@@ -183,6 +234,29 @@ def _execute_tool(name: str, inputs: dict) -> str:
             )
             return json.dumps(result, indent=2)
 
+        if name == "run_backtest":
+            from trading.research import Request, default_exchange, json_report, research
+            req = Request(
+                symbol=inputs["symbol"].upper(),
+                exchange=(inputs.get("exchange") or default_exchange(inputs["symbol"])).upper(),
+                interval=inputs.get("interval", "1h"),
+                strategy=inputs.get("strategy", "all"),
+            )
+            return json_report(research(req))
+
+        if name == "get_paper_trading_status":
+            from trading import paper
+            store = paper.PaperStore()
+            deps = [{k: d[k] for k in ("id", "symbol", "exchange", "interval", "strategy", "params", "status",
+                                       "start_time", "last_bar", "metrics", "open_position", "note")}
+                    | {"readiness": paper.readiness(d)} for d in store.deployments()]
+            return json.dumps({"deployments": deps}, default=str)
+
+        if name == "get_broker_status":
+            from trading.execution import Executor, status_dict
+            ex = Executor()
+            return json.dumps(status_dict(ex) | {"recent_orders": ex.orders(10).to_dict("records")}, default=str)
+
         return json.dumps({"error": f"Unknown tool: {name}"})
 
     except Exception as exc:
@@ -202,6 +276,11 @@ When the user asks about a market, chart, or position:
 
 Be direct and specific. Use trading terminology but keep it readable.
 Never fabricate prices or indicators — always use the tool data.
+
+When the user asks to research, test or validate a strategy, use run_backtest.
+Judge a strategy by its out-of-sample and walk-forward numbers, not in-sample.
+Report the validation gate honestly: a strategy that failed any check is not
+tradeable, and even one that passed still needs paper trading before real money.
 Format responses with clear sections using bold headers (**)."""
 
 
