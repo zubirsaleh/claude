@@ -246,7 +246,89 @@ def page_market() -> None:
     st.caption("Chart by TradingView (display only — backtests use the cached tvdatafeed history).")
 
 
-PAGES = {"Paper trading": page_paper, "Research": page_research, "Market": page_market}
+# ── Broker ────────────────────────────────────────────────────────────────────
+
+def page_broker() -> None:
+    from trading.execution import Executor, status_dict
+    from trading.webhook import ALERT_TEMPLATE, AlertStore, WebhookConfig
+
+    st.title("Broker paper account")
+    st.caption(f"BROKER={os.getenv('BROKER', 'sim')} · only paper/practice endpoints are ever called; "
+               "live trading is blocked.")
+    ex = Executor()
+    with st.spinner("Reading broker account…"):
+        status = status_dict(ex)
+
+    if status["halted"]:
+        st.error(f"New entries are HALTED: {status['halt_reason'] or 'manual'}. Exits still go through.")
+    c = st.columns(3)
+    if status["halted"]:
+        if c[0].button("Resume entries"):
+            ex.set_halted(False)
+            st.rerun()
+    elif c[0].button("Halt new entries"):
+        ex.set_halted(True, "manual via dashboard")
+        st.rerun()
+    confirm = c[2].checkbox("I want to close every bot-owned position")
+    if c[1].button("Flatten all", disabled=not confirm):
+        for r in ex.flatten():
+            (st.success if r.status == "FILLED" else st.warning)(f"{r.status}: {r.message}")
+
+    owners = {o["symbol"]: o for o in status["owners"]}
+    for a in status["accounts"]:
+        if "error" in a:
+            st.warning(f"{a.get('broker', '')}: {a['error']}")
+            continue
+        st.subheader(f"{a['broker']} account")
+        m = st.columns(3)
+        m[0].metric("Equity", f"{a['equity']:,.2f} {a['currency']}")
+        m[1].metric("Cash", f"{a['cash']:,.2f}")
+        m[2].metric("Open positions", len(a["positions"]))
+        if a["positions"]:
+            st.dataframe(pd.DataFrame([{
+                "symbol": p["symbol"], "side": "LONG" if p["units"] > 0 else "SHORT", "units": abs(p["units"]),
+                "avg price": p["avg_price"], "uPnL": round(p["unrealized_pnl"], 2),
+                "owner": owners.get(p["symbol"], {}).get("source", "manual"),
+                "stop": owners.get(p["symbol"], {}).get("stop"),
+            } for p in a["positions"]]), hide_index=True, use_container_width=True)
+
+    lim = status["limits"]
+    st.caption(f"Risk {lim['risk_per_trade']:.1%} per trade · max {lim['max_open_positions']} positions · "
+               f"{lim['max_leverage']:g}x leverage · daily loss limit {lim['daily_loss_limit']:.0%}"
+               + (f" · symbols: {', '.join(lim['allowed_symbols'])}" if lim["allowed_symbols"] else ""))
+
+    st.subheader("Mirror paper deployments to the broker")
+    active = [d for d in store().deployments() if d["status"] == paper.ACTIVE]
+    if not active:
+        st.caption("No active paper deployments.")
+    for d in active:
+        on = st.toggle(f"#{d['id']} {d['exchange']}:{d['symbol']} {d['interval']} {d['strategy']}",
+                       value=bool(d.get("broker_mirror")), key=f"mirror_{d['id']}")
+        if on != bool(d.get("broker_mirror")):
+            store().set_mirror(d["id"], on)
+
+    st.subheader("Order journal")
+    orders = ex.orders(100)
+    if orders.empty:
+        st.caption("No orders yet.")
+    else:
+        st.dataframe(orders.drop(columns=["id"], errors="ignore"), hide_index=True, use_container_width=True)
+
+    st.subheader("TradingView webhook")
+    cfg = WebhookConfig.from_env()
+    if cfg.secret:
+        st.success(f"Enabled — the bot listens on {os.getenv('WEBHOOK_HOST', '127.0.0.1')}:"
+                   f"{os.getenv('WEBHOOK_PORT', '8080')}{cfg.path}")
+    else:
+        st.info("Disabled. Set WEBHOOK_SECRET (16+ random characters) in .env and restart the bot.")
+    st.markdown("Paste this into the TradingView alert **Message** box (replace the secret and strategy name):")
+    st.code(ALERT_TEMPLATE, language="json")
+    alerts = AlertStore().recent(50)
+    if not alerts.empty:
+        st.dataframe(alerts.drop(columns=["alert"]), hide_index=True, use_container_width=True)
+
+
+PAGES = {"Paper trading": page_paper, "Research": page_research, "Broker": page_broker, "Market": page_market}
 choice = st.sidebar.radio("Page", list(PAGES))
 st.sidebar.caption("Research only — not financial advice. Live trading is blocked until paper results exist.")
 PAGES[choice]()

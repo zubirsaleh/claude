@@ -70,6 +70,14 @@ class PaperStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.conn() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(deployments)")}
+            for col in ("broker_mirror", "broker_target"):  # added after the first release
+                if col not in cols:
+                    c.execute(f"ALTER TABLE deployments ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+
+    def set_mirror(self, dep_id: int, on: bool) -> None:
+        with self.conn() as c:
+            c.execute("UPDATE deployments SET broker_mirror = ? WHERE id = ?", (int(on), dep_id))
 
     @contextmanager
     def conn(self):
@@ -198,7 +206,7 @@ def _fmt_px(x: float) -> str:
     return f"{x:.5f}" if abs(x) < 10 else f"{x:,.2f}"
 
 
-def tick_one(store: PaperStore, dep: dict, loader=None) -> list[Event]:
+def tick_one(store: PaperStore, dep: dict, loader=None, executor=None) -> list[Event]:
     """Advance one deployment to the latest closed bar; return new events."""
     if dep["status"] != ACTIVE:
         return []
@@ -260,16 +268,44 @@ def tick_one(store: PaperStore, dep: dict, loader=None) -> list[Event]:
                    status, note, dep["id"]))
         c.executemany("INSERT INTO events (deployment_id, created_at, kind, message) VALUES (?, ?, ?, ?)",
                       [(e.deployment_id, _now(), e.kind, e.message) for e in events])
+
+    if dep.get("broker_mirror") and executor is not None:
+        # After the commit above: the executor writes to the same SQLite file.
+        desired = pos["side"] if pos and status == ACTIVE else 0
+        mirrored = mirror_to_broker(store, dep, executor, desired, float(df["close"].iloc[-1]),
+                                    pos["stop"] if pos and desired else None, label)
+        if mirrored:
+            events.append(mirrored)
     return events
 
 
-def tick(store: PaperStore, loader=None) -> list[Event]:
+def mirror_to_broker(store: PaperStore, dep: dict, executor, desired: int, price: float,
+                     stop: float | None, label: str) -> Event | None:
+    """Send a paper position change to the broker paper account (once per change, never retried)."""
+    if desired == dep.get("broker_target", 0):
+        return None
+    from trading.execution import Intent
+    res = executor.execute(Intent(source=f"paper:#{dep['id']}", symbol=dep["symbol"], target=desired,
+                                  price=price, stop=stop, reason=label))
+    ev = Event(dep["id"], dep["chat_id"], "BROKER", f"{label}: broker {res.status} — {res.message}")
+    with store.conn() as c:
+        c.execute("UPDATE deployments SET broker_target = ? WHERE id = ?", (desired, dep["id"]))
+        c.execute("INSERT INTO events (deployment_id, created_at, kind, message) VALUES (?, ?, ?, ?)",
+                  (dep["id"], _now(), ev.kind, ev.message))
+    return ev if res.notify else None
+
+
+def tick(store: PaperStore, loader=None, executor=None) -> list[Event]:
     """Advance every active deployment. A failure in one never blocks the others."""
     import logging
     events = []
-    for dep in store.deployments(ACTIVE):
+    deps = store.deployments(ACTIVE)
+    if executor is None and any(d.get("broker_mirror") for d in deps):
+        from trading.execution import Executor
+        executor = Executor(store.path)
+    for dep in deps:
         try:
-            events += tick_one(store, dep, loader)
+            events += tick_one(store, dep, loader, executor)
         except Exception as exc:
             logging.getLogger(__name__).warning("Paper tick failed for #%s: %s", dep["id"], exc)
     return events
@@ -286,7 +322,7 @@ def digest(events: list[Event], max_each: int = 6) -> list[Event]:
             out += evs
             continue
         exits = [e for e in evs if e.kind == "EXIT"]
-        keep = [e for e in evs if e.kind == "HALTED"]
+        keep = [e for e in evs if e.kind in ("HALTED", "BROKER")]
         out.append(Event(dep_id, evs[0].chat_id, "DIGEST",
                          f"#{dep_id}: {len(exits)} trades closed since the last check "
                          f"(latest: {exits[-1].message.split(': ', 1)[-1] if exits else 'none'}). "

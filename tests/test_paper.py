@@ -164,3 +164,55 @@ def test_digest_collapses_bursts_but_keeps_halts():
     kinds = [(e.deployment_id, e.kind) for e in out]
     assert kinds == [(1, "DIGEST"), (1, "HALTED"), (2, "ENTRY")]
     assert "10 trades closed" in out[0].message
+
+
+def _mirror_executor(store):
+    from trading.brokers import SimBroker
+    from trading.execution import Executor, RiskLimits
+    sim = SimBroker(store.path, starting_cash=100_000, fee_bps=0, slippage_bps=0)
+    return Executor(store.path, RiskLimits(), broker_factory=lambda s: sim), sim
+
+
+def test_broker_mirror_tracks_paper_position(store):
+    dep_id = _deploy(store)
+    store.set_mirror(dep_id, True)
+    ex, sim = _mirror_executor(store)
+    kinds = []
+    for upto in range(1010, 1400, 9):
+        kinds += [e.kind for e in paper.tick(store, loader=Feed(upto), executor=ex)]
+        dep = store.deployment(dep_id)
+        pos = sim.position("BTCUSDT")
+        paper_side = dep["open_position"]["side"] if dep["open_position"] else 0
+        broker_side = 0 if pos is None else (1 if pos.units > 0 else -1)
+        assert broker_side == paper_side == dep["broker_target"]
+    assert "BROKER" in kinds
+    assert (ex.orders()["source"] == f"paper:#{dep_id}").all()
+
+
+def test_broker_mirror_closes_when_halted(store):
+    dep_id = _deploy(store, FakeReport(monte_carlo={"max_dd_p95": -0.02, "prob_loss": 0.05}))
+    store.set_mirror(dep_id, True)
+    ex, sim = _mirror_executor(store)
+    for upto in range(1010, 1599, 9):
+        paper.tick(store, loader=Feed(upto), executor=ex)
+        if store.deployment(dep_id)["status"] == paper.HALTED:
+            break
+    assert store.deployment(dep_id)["status"] == paper.HALTED
+    assert sim.position("BTCUSDT") is None
+
+
+def test_unmirrored_deployments_never_touch_the_broker(store):
+    _deploy(store)
+    ex, sim = _mirror_executor(store)
+    paper.tick(store, loader=Feed(1300), executor=ex)
+    assert sim.positions() == [] and ex.orders().empty
+
+
+def test_schema_migration_adds_mirror_columns(tmp_path):
+    import sqlite3
+    db = tmp_path / "old.db"
+    with sqlite3.connect(db) as c:  # a database created before mirroring existed
+        c.executescript(paper.SCHEMA)
+    store = paper.PaperStore(db)
+    dep = store.deployment(_deploy(store))
+    assert dep["broker_mirror"] == 0 and dep["broker_target"] == 0

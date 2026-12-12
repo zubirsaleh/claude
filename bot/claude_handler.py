@@ -150,6 +150,17 @@ TOOLS.append({
     "input_schema": {"type": "object", "properties": {}},
 })
 
+# Read-only on purpose: orders reach the broker only via the webhook, mirrored paper deployments
+# or explicit /broker commands, never from a model's free-text decision.
+TOOLS.append({
+    "name": "get_broker_status",
+    "description": (
+        "Read-only status of the broker paper/practice account: equity, open positions and which "
+        "strategy owns each, risk limits, halt state and the most recent orders. Cannot place orders."
+    ),
+    "input_schema": {"type": "object", "properties": {}},
+})
+
 
 # ── Tool execution ────────────────────────────────────────────────────────────
 
@@ -240,6 +251,11 @@ def _execute_tool(name: str, inputs: dict) -> str:
                                        "start_time", "last_bar", "metrics", "open_position", "note")}
                     | {"readiness": paper.readiness(d)} for d in store.deployments()]
             return json.dumps({"deployments": deps}, default=str)
+
+        if name == "get_broker_status":
+            from trading.execution import Executor, status_dict
+            ex = Executor()
+            return json.dumps(status_dict(ex) | {"recent_orders": ex.orders(10).to_dict("records")}, default=str)
 
         return json.dumps({"error": f"Unknown tool: {name}"})
 

@@ -80,3 +80,24 @@ def test_market_widget_validates_symbol():
 def test_market_page_renders(db):
     at = _page("Market")
     assert at.title[0].value == "Market"
+
+
+def test_broker_page_empty_and_with_position(db, monkeypatch):
+    monkeypatch.setenv("BROKER", "sim")
+    monkeypatch.delenv("WEBHOOK_SECRET", raising=False)
+    at = _page("Broker")
+    assert any("sim account" in h.value for h in at.subheader)
+    assert "<WEBHOOK_SECRET>" in at.code[0].value
+
+    from trading.execution import Executor, Intent
+    Executor().execute(Intent("webhook:a", "AAPL", 1, 100.0, 98.0))
+    _deploy(db)
+    at = _page("Broker")
+    assert at.metric[2].value == "1"
+    assert len(at.dataframe) == 2  # positions + order journal
+    assert len(at.toggle) == 1
+
+    next(b for b in at.button if b.label == "Halt new entries").click().run()
+    assert not at.exception, at.exception
+    assert Executor().halted
+    assert any("HALTED" in e.value for e in at.error)

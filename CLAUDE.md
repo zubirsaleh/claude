@@ -36,7 +36,12 @@ claude/
 │   ├── backtest.py            # Bar backtester: next-open fills, costs, ATR sizing/stops
 │   ├── validation.py          # Optimise, walk-forward, Monte Carlo, deflated Sharpe, gate
 │   ├── research.py            # End-to-end pipeline, Telegram/JSON report, chart, CLI
-│   └── paper.py               # Paper trading: SQLite store, replay ticks, kill switch, readiness
+│   ├── paper.py               # Paper trading: SQLite store, replay ticks, kill switch, readiness
+│   ├── brokers.py             # SimBroker + Alpaca paper + OANDA practice (live hosts refused)
+│   ├── execution.py           # Risk checks, target-position orders, ownership, order journal
+│   └── webhook.py             # TradingView alert receiver (aiohttp): secret, dedupe, rate limit
+├── pine/
+│   └── breakout.pine          # Pine port of the breakout strategy for Strategy Tester parity + alerts
 ├── dashboard/
 │   ├── app.py                 # Streamlit dashboard: paper trading, research, TradingView chart
 │   └── widgets.py             # Pure helpers (TradingView widget HTML)
@@ -72,9 +77,13 @@ python main.py                # starts the Telegram bot
 | Backtest from the CLI | `python -m trading.research EURUSD OANDA 1h breakout --png eq.png` |
 | Backtest a TradingView CSV export | `python -m trading.research --csv export.csv 1h all` |
 | Start the dashboard | `streamlit run dashboard/app.py` (http://127.0.0.1:8501) |
+| Webhook receiver without Telegram | `python -m trading.webhook` (needs `WEBHOOK_SECRET`) |
 
 Telegram: `/backtest SYMBOL [EXCHANGE] [INTERVAL] [STRATEGY|all] [BARS]`, `/strategies`,
-`/paper add|list|show ID|stop ID|tick`. The bot polls paper deployments every `PAPER_POLL_SECONDS`.
+`/paper add|list|show ID|stop ID|mirror ID on|off|tick`, `/broker [orders|halt|resume|flatten confirm]`.
+The bot polls paper deployments every `PAPER_POLL_SECONDS` and, when `WEBHOOK_SECRET` is set, serves
+`POST /webhook/tradingview` on `WEBHOOK_HOST:WEBHOOK_PORT` (put a TLS reverse proxy in front: TradingView
+only posts to ports 80/443).
 
 ## Git Workflow
 
@@ -103,6 +112,8 @@ Fill this section in once the stack is decided. Typical things to document:
 - New strategies are covered automatically by the no-lookahead test in `tests/test_strategies.py`.
 - Paper trading must stay identical to the backtester: `test_paper_matches_backtest_exactly` guards it.
 - Dashboard pages are smoke-tested with Streamlit's `AppTest` in `tests/test_dashboard.py`.
+- Broker HTTP clients are tested with `httpx.MockTransport`; never call real broker APIs from tests.
+- Telegram handlers are driven with mocked updates in `tests/test_bot.py`.
 
 All new features should include tests. PRs must not reduce overall coverage.
 
@@ -121,6 +132,13 @@ List required environment variables and where to get them:
 | `DATA_CACHE_DIR` | Where downloaded history is cached (default `data/cache`) | No |
 | `PAPER_DB` | Paper-trading SQLite file (default `data/paper.db`) | No |
 | `PAPER_POLL_SECONDS` | How often the bot advances paper trades (default 300, 0 = off) | No |
+| `BROKER` | `sim` (default), `alpaca`, `oanda` or `auto` (FX→OANDA, else Alpaca) | No |
+| `ALPACA_API_KEY_ID` / `ALPACA_API_SECRET_KEY` | Alpaca **paper** keys | For `alpaca`/`auto` |
+| `OANDA_API_TOKEN` / `OANDA_ACCOUNT_ID` | OANDA **practice** token and account | For `oanda`/`auto` |
+| `RISK_PER_TRADE`, `MAX_LEVERAGE`, `MAX_OPEN_POSITIONS`, `DAILY_LOSS_LIMIT`, `DEFAULT_STOP_PCT`, `ALLOWED_SYMBOLS` | Broker risk limits (see `.env.example`) | No |
+| `WEBHOOK_SECRET` | Shared secret in the TradingView alert JSON (16+ chars); blank = webhook off | No |
+| `WEBHOOK_HOST` / `WEBHOOK_PORT` | Webhook bind address (default 127.0.0.1:8080) | No |
+| `WEBHOOK_MAX_AGE`, `WEBHOOK_RATE_PER_MIN`, `WEBHOOK_ALLOWED_IPS`, `WEBHOOK_TRUST_PROXY` | Webhook hardening | No |
 
 Never commit real secrets. Copy `.env.example` → `.env` and fill it in locally.
 
@@ -151,3 +169,6 @@ Guidelines specifically for Claude Code and other AI assistants:
 
 > **2026-11-28 — Paper trading replays the backtester**
 > `trading/paper.py` does not have its own fill logic. Each tick re-runs `run_backtest` from the deployment bar to the latest *closed* bar (the newest TradingView bar is still forming and is dropped), then diffs trades against SQLite to emit Telegram events. This guarantees paper and backtest fills are identical. Only gate CANDIDATEs can be deployed (`force` overrides for testing). A deployment is HALTED when its drawdown exceeds the backtest's worst-5% Monte Carlo drawdown. There is no broker execution layer; live trading stays blocked.
+
+> **2026-12-12 — Webhooks and broker paper accounts behind one executor**
+> TradingView alerts, mirrored paper deployments and `/broker` commands all go through `trading/execution.py`, which works in *target positions* (−1/0/+1), applies risk limits to entries only (exits are never blocked), records which source owns each symbol, and journals every attempt. Broker clients hard-code the Alpaca paper and OANDA practice hosts and refuse live ones, so live trading stays impossible without a code change. The webhook secret travels in the JSON body because TradingView cannot set headers; it is compared in constant time and rejected bodies are never stored. Claude gets a read-only `get_broker_status` tool and cannot place orders.
