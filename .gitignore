@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 state/
 logs/
+reports/
 data/*
 !data/xauusd_m1/
 .venv/

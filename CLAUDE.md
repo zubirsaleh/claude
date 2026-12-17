@@ -40,6 +40,10 @@ claude/
 │   ├── strategies.py          # Five candidate signal generators (unvalidated)
 │   ├── backtest.py            # Pessimistic bar backtester, walk-forward, DSR
 │   └── journal.py             # Append-only decision log
+├── dashboard/                 # Read-only local web dashboard (stdlib server + HTML/CSS/JS)
+│   ├── api.py                 # JSON payloads: status, bars+regimes, data health, backtest, journal
+│   ├── server.py              # http.server on 127.0.0.1:8050
+│   └── static/                # index.html, style.css, app.js (TradingView Lightweight Charts)
 ├── scripts/collect_xauusd.py  # Accumulate TradingView XAUUSD 1M history
 ├── scripts/regime_report.py   # Regime persistence + signal counts
 ├── scripts/backtest.py        # Strategy verdict table
@@ -77,7 +81,8 @@ python main.py                # starts the Telegram bot
 | Start Telegram bot | `python main.py` |
 | Start MCP server only | `python mcp_server/server.py` |
 | Collect XAUUSD bars | `python scripts/collect_xauusd.py` |
-| Backtest all strategies | `python scripts/backtest.py` |
+| Backtest all strategies | `python scripts/backtest.py` (also writes `reports/backtest_latest.json`) |
+| Trading dashboard | `python -m dashboard.server` → http://127.0.0.1:8050 |
 
 ## Git Workflow
 

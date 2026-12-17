@@ -9,6 +9,7 @@ parameter variant tested across all strategies.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from scalper.backtest import (  # noqa: E402
     PARAM_GRIDS, CostModel, deflated_sharpe, metrics, prepare, random_benchmark, signals,
     simulate, verdict, walk_forward,
 )
+from dashboard.api import clean  # noqa: E402
 from scalper.data import BarStore  # noqa: E402
 from scalper.strategies import STRATEGIES  # noqa: E402
 
@@ -31,6 +33,8 @@ def main() -> int:
     ap.add_argument("--train-days", type=int, default=20)
     ap.add_argument("--test-days", type=int, default=5)
     ap.add_argument("--random-runs", type=int, default=100)
+    ap.add_argument("--out", default="reports/backtest_latest.json",
+                    help="JSON report for the dashboard ('' to skip)")
     args = ap.parse_args()
 
     bars = BarStore(Path(args.store)).load()
@@ -90,6 +94,18 @@ def main() -> int:
     print("\nIN-SAMPLE numbers below use default parameters on ALL data; only oos_* columns are "
           "out-of-sample. Nothing here is evidence of an edge until the verdict says so.\n")
     print(pd.DataFrame(rows).to_string(index=False))
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        report = {
+            "generated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+            "bars": len(f), "start": f.index.min().isoformat(), "end": f.index.max().isoformat(),
+            "trading_days": int(n_days), "train_days": args.train_days,
+            "test_days": args.test_days, "walk_forward_ran": wf_ok, "variants": n_trials,
+            "spread": CostModel().spread, "slippage": CostModel().slippage, "rows": rows,
+        }
+        out.write_text(json.dumps(clean(report), allow_nan=False, indent=1))
+        print(f"\nreport written to {out}")
     return 0
 
 

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XAUUSD Desk</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">Au</span>
+      <div>
+        <h1>XAUUSD 1M Desk</h1>
+        <p class="sub">OANDA:XAUUSD · TradingView Paper Trading · manual execution</p>
+      </div>
+    </div>
+    <div class="pills">
+      <span id="pill-session" class="pill">—</span>
+      <span id="pill-entries" class="pill">—</span>
+      <span id="pill-kill" class="pill">—</span>
+      <span id="clock" class="clock">--:--:-- UTC</span>
+    </div>
+  </header>
+
+  <div id="kill-banner" class="banner" hidden></div>
+
+  <main>
+    <section class="kpis" aria-label="Account">
+      <article class="kpi">
+        <h2>Equity</h2>
+        <p id="kpi-equity" class="big">—</p>
+        <p id="kpi-equity-sub" class="muted">—</p>
+      </article>
+      <article class="kpi">
+        <h2>Day P&amp;L</h2>
+        <p id="kpi-day" class="big">—</p>
+        <div class="meter"><span id="meter-day"></span></div>
+        <p id="kpi-day-sub" class="muted">—</p>
+      </article>
+      <article class="kpi">
+        <h2>Drawdown from peak</h2>
+        <p id="kpi-dd" class="big">—</p>
+        <div class="meter"><span id="meter-dd"></span></div>
+        <p id="kpi-dd-sub" class="muted">—</p>
+      </article>
+      <article class="kpi">
+        <h2>Trades today</h2>
+        <p id="kpi-trades" class="big">—</p>
+        <p id="kpi-streak" class="muted">—</p>
+      </article>
+      <article class="kpi">
+        <h2>Last price</h2>
+        <p id="kpi-price" class="big">—</p>
+        <p id="kpi-price-sub" class="muted">—</p>
+      </article>
+    </section>
+
+    <section class="grid">
+      <article class="panel chart-panel">
+        <div class="panel-head">
+          <h2>Price · 1M</h2>
+          <div class="seg" role="group" aria-label="Range">
+            <button data-min="120">2h</button>
+            <button data-min="360" class="on">6h</button>
+            <button data-min="1440">1D</button>
+            <button data-min="2880">2D</button>
+          </div>
+        </div>
+        <div id="chart" class="chart"></div>
+        <div class="legend">
+          <span><i class="sw sw-vwap"></i>Session VWAP</span>
+          <span><i class="sw sw-ema20"></i>EMA 20</span>
+          <span><i class="sw sw-ema300"></i>EMA 300</span>
+          <span class="legend-gap"></span>
+          <span><i class="sw rg-TREND"></i>Trend</span>
+          <span><i class="sw rg-RANGE"></i>Range</span>
+          <span><i class="sw rg-VOLATILE_CHOP"></i>Chop</span>
+          <span><i class="sw rg-NEWS_SHOCK"></i>Shock</span>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head"><h2>Active signals &amp; trades</h2></div>
+        <div id="active" class="list"><p class="empty">No open or alerted trades.</p></div>
+        <div class="panel-head sub-head"><h2>Recently closed</h2></div>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>#</th><th>Side</th><th>Fill</th><th>Exit</th><th>P&amp;L</th><th>Reason</th></tr></thead>
+            <tbody id="closed"><tr><td colspan="6" class="empty">No closed trades yet.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Backtest verdicts</h2>
+        <span id="bt-meta" class="muted">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Strategy</th><th>Trades</th><th>Net $</th><th>$/trade</th><th>Win</th><th>PF</th>
+              <th>Max DD</th><th>$/trade @2×</th><th>vs random</th><th>OOS trades</th><th>OOS $/trade</th>
+              <th>Verdict</th>
+            </tr>
+          </thead>
+          <tbody id="bt-rows"><tr><td colspan="12" class="empty">No report yet. Run <code>python scripts/backtest.py</code>.</td></tr></tbody>
+        </table>
+      </div>
+      <p class="note">In-sample columns use default parameters on all data. Only OOS columns are out-of-sample. Costs are assumed.</p>
+    </section>
+
+    <section class="grid grid-2">
+      <article class="panel">
+        <div class="panel-head"><h2>Data health</h2><span id="health-meta" class="muted">—</span></div>
+        <dl id="health" class="stats"></dl>
+        <h3 class="mini">Recent price revisions</h3>
+        <div class="table-wrap">
+          <table class="tbl">
+            <thead><tr><th>Bar (UTC)</th><th>Field</th><th>Old → New</th></tr></thead>
+            <tbody id="revisions"><tr><td colspan="3" class="empty">None.</td></tr></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel-head"><h2>Decision journal</h2></div>
+        <ul id="journal" class="feed"><li class="empty">No journal entries yet.</li></ul>
+      </article>
+    </section>
+  </main>
+
+  <footer>
+    <span>Read-only. Trade actions and the kill switch stay on Telegram.</span>
+    <span id="updated">—</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
